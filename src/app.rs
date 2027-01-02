@@ -22,11 +22,11 @@ const TIERS: [(u32, &str); 4] = [
 
 /// Answer value, keyboard key, label.
 const CHOICES: [(i32, &str, &str); 5] = [
-    (2, "5", "Strongly Agree"),
-    (1, "4", "Agree"),
+    (2, "1", "Strongly Agree"),
+    (1, "2", "Agree"),
     (0, "3", "Neutral / Unsure"),
-    (-1, "2", "Disagree"),
-    (-2, "1", "Strongly Disagree"),
+    (-1, "4", "Disagree"),
+    (-2, "5", "Strongly Disagree"),
 ];
 
 /// Handle to the app state. All changes go through [`Store::commit`], so
@@ -192,7 +192,7 @@ fn QuizScreen(store: Store) -> impl IntoView {
             store.clear();
         }
     };
-    let choices = CHOICES.map(|(value, key, label)| {
+    let choices = CHOICES.map(|(value, _, label)| {
         view! {
             <button
                 class="likert-btn"
@@ -201,8 +201,7 @@ fn QuizScreen(store: Store) -> impl IntoView {
                 data-val=value
                 on:click=move |_| store.commit(|s| s.answer(value))
             >
-                <kbd>{key}</kbd>
-                {format!(" {label}")}
+                {label}
             </button>
         }
     });
@@ -217,13 +216,6 @@ fn QuizScreen(store: Store) -> impl IntoView {
                 <div class="quiz-actions">
                     <button id="btn-restart" class="btn btn-text" on:click=start_over>
                         "Start Over"
-                    </button>
-                    <button
-                        id="btn-home"
-                        class="btn btn-text"
-                        on:click=move |_| store.commit(|s| s.screen = Screen::Home)
-                    >
-                        "Save & Exit"
                     </button>
                 </div>
             </div>
@@ -242,7 +234,7 @@ fn QuizScreen(store: Store) -> impl IntoView {
                 >
                     "← Previous"
                 </button>
-                <span class="hint">"Tip: Use keys 1–5 to answer"</span>
+                <span class="hint" class:hidden=move || store.with(|s| s.index > 0)>"Tip: Use keys 1–5 to answer"</span>
             </div>
         </section>
     }
@@ -359,6 +351,14 @@ fn ChartCanvas(#[prop(into)] results: Signal<Option<Results>>) -> impl IntoView 
             Err(e) => leptos::logging::error!("charts will not resize: {e:?}"),
         }
         on_resize.forget();
+
+        // Redraw when the system switches between light and dark.
+        if let Ok(Some(dark)) = window().match_media("(prefers-color-scheme: dark)") {
+            let on_change = Closure::<dyn FnMut()>::new(draw);
+            let _ =
+                dark.add_event_listener_with_callback("change", on_change.as_ref().unchecked_ref());
+            on_change.forget();
+        }
 
         leptos::task::spawn_local(async move {
             for font in compass::FONTS {

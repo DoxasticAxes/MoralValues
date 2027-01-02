@@ -21,6 +21,7 @@ web-sys = { version = "0.3", features = [
   "HtmlAnchorElement",
   "HtmlCanvasElement",
   "KeyboardEvent",
+  "MediaQueryList",
   "ResizeObserver",
   "Storage",
   "TextMetrics",

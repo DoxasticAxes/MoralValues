@@ -73,6 +73,21 @@ One accent, one ink, and two map hues. Hue encodes axiom load (buff = high, blue
 
 The UI has no success, warning or error states, so no such colours are defined.
 
+## Dark mode
+
+Follows the system setting (`prefers-color-scheme`). Same hues, same chroma family, lightness inverted; the map tints are dark, low-chroma versions of the light ones. The chart redraws when the setting changes.
+
+| Token | Dark OKLCH |
+| --- | --- |
+| bg | 0.20 0.010 220 |
+| surface | 0.255 0.012 220 |
+| fg | 0.95 0.008 230 |
+| muted | 0.76 0.014 230 |
+| border | 0.38 0.010 220 |
+| accent | 0.74 0.160 355 |
+| accent-wash | 0.32 0.070 355 |
+| tints | 0.33 / 0.28 (axiom high), 0.32 / 0.27 (axiom low), by determinacy |
+
 ## Spacing, radius, shadow
 
 - Base 4px: 4, 8, 12, 16, 24, 40, 64, 96. Tight inside a group, 40 or more between groups.
@@ -89,7 +104,7 @@ The UI has no success, warning or error states, so no such colours are defined.
 
 ## Components and states
 
-- Answer row: full width, 56px or taller. Hover: surface. Active: wash. Selected: wash, magenta inset edge on all sides, solid key cap. Focus: ink ring.
+- Answer row: full width, 56px or taller. Hover: surface. Active: wash. Selected: wash with a magenta inset edge. Keys 1 to 5 answer top to bottom; no key labels are shown, and a hint appears on question 1 only. Focus: ink ring.
 - Buttons: primary is filled ink, secondary is outlined, and in-quiz controls are underlined text. All are 44px tall or more.
 - Focus ring: 2px paper gap plus 2px ink, by `box-shadow`, with a transparent outline for forced-colors mode.
 - Hover styles apply only where the device hovers, so a tapped row does not look selected on the next question.
@@ -111,7 +126,7 @@ No icons. The only image is the chart itself, which is the product.
 ## Accessibility
 
 - WCAG AA contrast, checked in the audit below.
-- Selection is shown by key cap and edge as well as colour, and by `aria-pressed`.
+- Selection is shown by the edge as well as colour, and by `aria-pressed`.
 - Targets are 44px or more. Everything works by keyboard.
 
 ## Tokens
@@ -154,3 +169,4 @@ Label placement is enforced by `tests/labels.rs` for every whole-number position
 ## Changelog
 
 - 2027-01-02: First system. Replaced the dark card UI with the survey chart direction.
+- 2027-01-02: Answer keys run 1 to 5 top to bottom and key labels are hidden; Save & Exit removed; quiz hint shown on question 1 only; automatic dark mode added.
