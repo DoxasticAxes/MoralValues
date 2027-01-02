@@ -1,0 +1,6 @@
+[build]
+target = "index.html"
+dist = "dist"
+# GitHub Pages serves this project at https://doxasticaxes.github.io/MoralValues/.
+# Must match the repository name, including case.
+public_url = "/MoralValues/"
