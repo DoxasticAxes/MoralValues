@@ -1,0 +1,43 @@
+[package]
+name = "moral-values"
+version = "0.1.0"
+edition = "2024"
+license-file = "LICENSE"
+publish = false
+
+[dependencies]
+console_error_panic_hook = "0.1"
+js-sys = "0.3"
+leptos = { version = "0.8", features = ["csr"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = [
+  "CanvasRenderingContext2d",
+  "CssStyleDeclaration",
+  "Document",
+  "FontFaceSet",
+  "HtmlAnchorElement",
+  "HtmlCanvasElement",
+  "KeyboardEvent",
+  "MediaQueryList",
+  "ResizeObserver",
+  "Storage",
+  "TextMetrics",
+  "Window",
+] }
+
+[dev-dependencies]
+# Read fixture floats exactly; the default parser can be off by one ulp.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+
+# The label tests sweep hundreds of chart layouts.
+[profile.test]
+opt-level = 2

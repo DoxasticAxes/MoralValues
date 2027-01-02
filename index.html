@@ -3,130 +3,13 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Axiom & Determinacy Compass</title>
-  <link rel="stylesheet" href="style.css" />
+  <title>Axiom &amp; Determinacy Compass</title>
+  <meta name="theme-color" content="#f8fafb" />
+  <link data-trunk rel="copy-dir" href="fonts" />
+  <link rel="preload" href="fonts/newsreader.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="fonts/libre-franklin.woff2" as="font" type="font/woff2" crossorigin />
+  <link data-trunk rel="css" href="style.css" />
+  <link data-trunk rel="rust" data-bin="moral-values" />
 </head>
-<body>
-  <main class="container">
-    <!-- START SCREEN -->
-    <section id="start-screen" class="card">
-      <header class="hero">
-        <span class="badge">Moral Philosophy Compass</span>
-        <h1 id="quiz-title">Axiom &amp; Determinacy Compass</h1>
-        <p id="quiz-subtitle" class="subtitle"></p>
-      </header>
-
-      <div class="axes-grid">
-        <div class="axis-box">
-          <h3>Horizontal: Axiom Load</h3>
-          <p><strong>High Axioms (Left)</strong> vs. <strong>Low Axioms (Right)</strong> — How many unproven or metaphysical starting premises are you willing to accept?</p>
-        </div>
-        <div class="axis-box">
-          <h3>Vertical: Determinacy</h3>
-          <p><strong>High Determinacy (Top)</strong> vs. <strong>Low Determinacy (Bottom)</strong> — How badly do you need crisp, definitive answers to messy edge cases?</p>
-        </div>
-      </div>
-
-      <div id="resume-banner" class="resume-banner hidden">
-        <div>
-          <strong>Saved progress found</strong>
-          <p id="resume-info"></p>
-        </div>
-        <div class="resume-actions">
-          <button id="btn-resume" class="btn btn-primary">Resume</button>
-          <button id="btn-discard" class="btn btn-ghost">Discard</button>
-        </div>
-      </div>
-
-      <div class="length-selector">
-        <h2>Choose Quiz Length</h2>
-        <div class="tier-grid">
-          <button class="tier-btn" data-tier="30">
-            <span class="tier-num">30</span>
-            <span class="tier-label">Quick (~3 min)</span>
-          </button>
-          <button class="tier-btn" data-tier="50">
-            <span class="tier-num">50</span>
-            <span class="tier-label">Standard (~5 min)</span>
-          </button>
-          <button class="tier-btn" data-tier="75">
-            <span class="tier-num">75</span>
-            <span class="tier-label">Detailed (~8 min)</span>
-          </button>
-          <button class="tier-btn" data-tier="100">
-            <span class="tier-num">100</span>
-            <span class="tier-label">Full (~11 min)</span>
-          </button>
-        </div>
-      </div>
-    </section>
-
-    <!-- QUIZ SCREEN -->
-    <section id="quiz-screen" class="card hidden">
-      <div class="quiz-top">
-        <span id="q-counter" class="q-counter">Question 1 of 30</span>
-        <button id="btn-home" class="btn btn-ghost btn-sm">Save &amp; Exit</button>
-      </div>
-      <div class="progress-track">
-        <div id="progress-fill" class="progress-fill"></div>
-      </div>
-
-      <div class="statement-wrap">
-        <p id="q-text" class="statement"></p>
-      </div>
-
-      <div class="likert-stack" role="group" aria-label="Answer choices">
-        <button class="likert-btn" data-val="2"><kbd>5</kbd> Strongly Agree</button>
-        <button class="likert-btn" data-val="1"><kbd>4</kbd> Agree</button>
-        <button class="likert-btn" data-val="0"><kbd>3</kbd> Neutral / Unsure</button>
-        <button class="likert-btn" data-val="-1"><kbd>2</kbd> Disagree</button>
-        <button class="likert-btn" data-val="-2"><kbd>1</kbd> Strongly Disagree</button>
-      </div>
-
-      <div class="quiz-nav">
-        <button id="btn-back" class="btn btn-ghost">← Previous</button>
-        <span class="hint">Tip: Use keys 1–5 to answer</span>
-      </div>
-    </section>
-
-    <!-- RESULTS SCREEN -->
-    <section id="results-screen" class="card hidden">
-      <header class="results-header">
-        <span class="badge">Your Placement</span>
-        <h2 id="res-quadrant"></h2>
-        <p id="res-closest-line" class="subtitle"></p>
-      </header>
-
-      <div class="scores-row">
-        <div class="score-pill">
-          <span class="score-label">Axiom Load (X)</span>
-          <strong id="score-x">0.0</strong>
-          <small id="score-x-label"></small>
-        </div>
-        <div class="score-pill">
-          <span class="score-label">Determinacy (Y)</span>
-          <strong id="score-y">0.0</strong>
-          <small id="score-y-label"></small>
-        </div>
-      </div>
-
-      <div class="canvas-wrap">
-        <canvas id="compass-canvas" width="900" height="900"></canvas>
-      </div>
-
-      <div class="matches-section">
-        <h3>Closest Frameworks</h3>
-        <div id="matches-list" class="matches-list"></div>
-      </div>
-
-      <div class="results-actions">
-        <button id="btn-download" class="btn btn-primary">Download Result Card (PNG)</button>
-        <button id="btn-retake" class="btn btn-ghost">Take Again</button>
-      </div>
-    </section>
-  </main>
-
-  <script src="data.js"></script>
-  <script src="app.js"></script>
-</body>
+<body></body>
 </html>
