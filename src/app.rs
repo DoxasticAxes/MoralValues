@@ -1,8 +1,9 @@
-//! The user interface. Markup mirrors the original `index.html` so `style.css`
-//! applies unchanged.
+//! The user interface. All wording comes from the original app; see `DESIGN.md`
+//! for the layout and styling.
 
 use leptos::{ev, html, prelude::*};
-use wasm_bindgen::{JsCast, JsValue};
+use wasm_bindgen::{JsCast, JsValue, closure::Closure};
+use wasm_bindgen_futures::JsFuture;
 
 use crate::{
     compass,
@@ -99,6 +100,7 @@ fn StartScreen(store: Store) -> impl IntoView {
             >
                 <span class="tier-num">{tier}</span>
                 <span class="tier-label">{label}</span>
+                <span class="tier-scale" style=format!("--n:{tier}")></span>
             </button>
         }
     });
@@ -110,27 +112,6 @@ fn StartScreen(store: Store) -> impl IntoView {
                 <h1 id="quiz-title">{QUIZ.meta.title.as_str()}</h1>
                 <p id="quiz-subtitle" class="subtitle">{QUIZ.meta.subtitle.as_str()}</p>
             </header>
-
-            <div class="axes-grid">
-                <div class="axis-box">
-                    <h3>"Horizontal: Axiom Load"</h3>
-                    <p>
-                        <strong>"High Axioms (Left)"</strong>
-                        " vs. "
-                        <strong>"Low Axioms (Right)"</strong>
-                        " — How many unproven or metaphysical starting premises are you willing to accept?"
-                    </p>
-                </div>
-                <div class="axis-box">
-                    <h3>"Vertical: Determinacy"</h3>
-                    <p>
-                        <strong>"High Determinacy (Top)"</strong>
-                        " vs. "
-                        <strong>"Low Determinacy (Bottom)"</strong>
-                        " — How badly do you need crisp, definitive answers to messy edge cases?"
-                    </p>
-                </div>
-            </div>
 
             <div
                 id="resume-banner"
@@ -158,6 +139,28 @@ fn StartScreen(store: Store) -> impl IntoView {
             <div class="length-selector">
                 <h2>"Choose Quiz Length"</h2>
                 <div class="tier-grid">{tiers}</div>
+            </div>
+
+            <div class="axes-grid">
+                <ChartCanvas results=Signal::stored(None) attr:aria-hidden="true" />
+                <div class="axis-box axis-x">
+                    <h3>"Horizontal: Axiom Load"</h3>
+                    <p>
+                        <strong>"High Axioms (Left)"</strong>
+                        " vs. "
+                        <strong>"Low Axioms (Right)"</strong>
+                        " — How many unproven or metaphysical starting premises are you willing to accept?"
+                    </p>
+                </div>
+                <div class="axis-box axis-y">
+                    <h3>"Vertical: Determinacy"</h3>
+                    <p>
+                        <strong>"High Determinacy (Top)"</strong>
+                        " vs. "
+                        <strong>"Low Determinacy (Bottom)"</strong>
+                        " — How badly do you need crisp, definitive answers to messy edge cases?"
+                    </p>
+                </div>
             </div>
         </section>
     }
@@ -194,6 +197,7 @@ fn QuizScreen(store: Store) -> impl IntoView {
             <button
                 class="likert-btn"
                 class:selected=move || selected() == Some(value)
+                aria-pressed=move || (selected() == Some(value)).to_string()
                 data-val=value
                 on:click=move |_| store.commit(|s| s.answer(value))
             >
@@ -205,27 +209,26 @@ fn QuizScreen(store: Store) -> impl IntoView {
 
     view! {
         <section id="quiz-screen" class="card" class:hidden=store.hidden_unless(Screen::Quiz)>
+            <div class="progress-track">
+                <div id="progress-fill" class="progress-fill" style:width=progress></div>
+            </div>
             <div class="quiz-top">
                 <span id="q-counter" class="q-counter">{counter}</span>
-                <div class="resume-actions">
-                    <button id="btn-restart" class="btn btn-ghost btn-sm" on:click=start_over>
+                <div class="quiz-actions">
+                    <button id="btn-restart" class="btn btn-text" on:click=start_over>
                         "Start Over"
                     </button>
                     <button
                         id="btn-home"
-                        class="btn btn-ghost btn-sm"
+                        class="btn btn-text"
                         on:click=move |_| store.commit(|s| s.screen = Screen::Home)
                     >
                         "Save & Exit"
                     </button>
                 </div>
             </div>
-            <div class="progress-track">
-                <div id="progress-fill" class="progress-fill" style:width=progress></div>
-            </div>
-
             <div class="statement-wrap">
-                <p id="q-text" class="statement">{statement}</p>
+                <p id="q-text" class="statement" aria-live="polite">{statement}</p>
             </div>
 
             <div class="likert-stack" role="group" aria-label="Answer choices">{choices}</div>
@@ -247,7 +250,6 @@ fn QuizScreen(store: Store) -> impl IntoView {
 
 #[component]
 fn ResultsScreen(store: Store) -> impl IntoView {
-    let canvas = NodeRef::<html::Canvas>::new();
     let results = Memo::new(move |_| {
         store.with(|s| {
             (s.screen == Screen::Results)
@@ -255,18 +257,6 @@ fn ResultsScreen(store: Store) -> impl IntoView {
         })
     });
     let text = move |read: fn(&Results) -> String| move || results.with(|r| r.as_ref().map(read));
-
-    Effect::new(move |_| {
-        if let Some(canvas) = canvas.get() {
-            results.with(|r| {
-                if let Some(r) = r
-                    && let Err(e) = compass::draw(&canvas, &QUIZ, r)
-                {
-                    leptos::logging::error!("could not draw compass: {e:?}");
-                }
-            });
-        }
-    });
 
     let matches = move || {
         results.with(|r| {
@@ -289,9 +279,8 @@ fn ResultsScreen(store: Store) -> impl IntoView {
         })
     };
     let download = move |_| {
-        if let Some(canvas) = canvas.get_untracked()
-            && let Err(e) = download_png(&canvas)
-        {
+        let outcome = results.with_untracked(|r| r.as_ref().map(download_png));
+        if let Some(Err(e)) = outcome {
             leptos::logging::error!("could not export PNG: {e:?}");
         }
     };
@@ -300,7 +289,7 @@ fn ResultsScreen(store: Store) -> impl IntoView {
         <section id="results-screen" class="card" class:hidden=store.hidden_unless(Screen::Results)>
             <header class="results-header">
                 <span class="badge">"Your Placement"</span>
-                <h2 id="res-quadrant">{text(Results::quadrant)}</h2>
+                <h1 id="res-quadrant">{text(Results::quadrant)}</h1>
                 <p id="res-closest-line" class="subtitle">{text(Results::closest_line)}</p>
             </header>
 
@@ -318,11 +307,16 @@ fn ResultsScreen(store: Store) -> impl IntoView {
             </div>
 
             <div class="canvas-wrap">
-                <canvas id="compass-canvas" width="900" height="900" node_ref=canvas></canvas>
+                <ChartCanvas
+                    results
+                    attr:id="compass-canvas"
+                    attr:role="img"
+                    attr:aria-labelledby="res-quadrant res-closest-line"
+                />
             </div>
 
             <div class="matches-section">
-                <h3>"Closest Frameworks"</h3>
+                <h2>"Closest Frameworks"</h2>
                 <div id="matches-list" class="matches-list">{matches}</div>
             </div>
 
@@ -338,10 +332,50 @@ fn ResultsScreen(store: Store) -> impl IntoView {
     }
 }
 
-fn download_png(canvas: &web_sys::HtmlCanvasElement) -> Result<(), JsValue> {
+/// A chart that redraws whenever its data or its size on the page changes.
+#[component]
+fn ChartCanvas(#[prop(into)] results: Signal<Option<Results>>) -> impl IntoView {
+    let canvas = NodeRef::<html::Canvas>::new();
+    let draw = move || {
+        if let Some(canvas) = canvas.get_untracked()
+            && let Err(e) = results.with_untracked(|r| compass::draw(&canvas, &QUIZ, r.as_ref()))
+        {
+            leptos::logging::error!("could not draw chart: {e:?}");
+        }
+    };
+
+    Effect::new(move |_| {
+        results.track();
+        draw();
+    });
+    Effect::new(move |_| {
+        let Some(canvas) = canvas.get() else {
+            return;
+        };
+        // Also fires when a hidden screen is shown. Lives as long as the page.
+        let on_resize = Closure::<dyn FnMut()>::new(draw);
+        match web_sys::ResizeObserver::new(on_resize.as_ref().unchecked_ref()) {
+            Ok(observer) => observer.observe(&canvas),
+            Err(e) => leptos::logging::error!("charts will not resize: {e:?}"),
+        }
+        on_resize.forget();
+
+        leptos::task::spawn_local(async move {
+            for font in compass::FONTS {
+                // On failure the fallback face is already drawn.
+                let _ = JsFuture::from(document().fonts().load(font)).await;
+            }
+            draw();
+        });
+    });
+
+    view! { <canvas class="chart" node_ref=canvas></canvas> }
+}
+
+fn download_png(results: &Results) -> Result<(), JsValue> {
     let link: web_sys::HtmlAnchorElement = document().create_element("a")?.dyn_into()?;
     link.set_download("axiom-determinacy-result.png");
-    link.set_href(&canvas.to_data_url_with_type("image/png")?);
+    link.set_href(&compass::export(&QUIZ, results)?);
     link.click();
     Ok(())
 }

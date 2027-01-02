@@ -1,4 +1,5 @@
-//! Draws the result compass; a line-for-line port of `drawCompass`.
+//! Draws the result compass as a survey chart. Colours come from the custom
+//! properties in `style.css`; label positions from [`crate::labels`].
 
 use std::f64::consts::PI;
 
@@ -7,142 +8,427 @@ use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement};
 
 use crate::{
     data::QuizData,
+    labels::{self, Item, Rect},
     scoring::{Results, to_fixed},
 };
 
-pub fn draw(canvas: &HtmlCanvasElement, data: &QuizData, results: &Results) -> Result<(), JsValue> {
+const SERIF: &str = "Newsreader, Georgia, serif";
+const MONO: &str = "'IBM Plex Mono', ui-monospace, monospace";
+
+/// Every face the chart letters with; canvas text does not trigger loading.
+pub const FONTS: [&str; 4] = [
+    "400 13px Newsreader",
+    "600 13px Newsreader",
+    "400 11px 'IBM Plex Mono'",
+    "500 11px 'IBM Plex Mono'",
+];
+
+/// Chart measurements, in CSS pixels, for a plate of a given size.
+#[derive(Debug, Clone, Copy)]
+pub struct Plate {
+    pub w: f64,
+    pub h: f64,
+    /// The plotting area, inside the neatline.
+    pub plot: Rect,
+    pub label_size: f64,
+    pub mono_size: f64,
+    /// Thickness of the graduated border.
+    pub neatline: f64,
+}
+
+impl Plate {
+    pub fn new(w: f64, h: f64) -> Self {
+        let (label_size, mono_size, left, right, top, bottom) = if w < 560.0 {
+            (
+                (w / 30.0).clamp(11.0, 12.0),
+                (w / 34.0).clamp(9.5, 10.5),
+                42.0,
+                24.0,
+                28.0,
+                58.0,
+            )
+        } else {
+            (w.clamp(680.0, 760.0) / 50.0, 12.0, 58.0, 42.0, 42.0, 76.0)
+        };
+        Self {
+            w,
+            h,
+            plot: Rect {
+                x: left,
+                y: top,
+                w: w - left - right,
+                h: h - top - bottom,
+            },
+            label_size,
+            mono_size,
+            neatline: if w < 560.0 { 5.0 } else { 7.0 },
+        }
+    }
+
+    pub fn px(&self, x: f64, y: f64) -> (f64, f64) {
+        (
+            self.plot.x + (x + 10.0) / 20.0 * self.plot.w,
+            self.plot.y + (10.0 - y) / 20.0 * self.plot.h,
+        )
+    }
+
+    pub fn line_height(&self) -> f64 {
+        self.label_size * 1.12
+    }
+
+    /// The reader's marker and its "YOU" caption, which labels must avoid.
+    /// The caption sits above the marker when there is no room below.
+    pub fn you(&self, x: f64, y: f64) -> [Rect; 2] {
+        let (ux, uy) = self.px(x, y);
+        let (w, h) = (self.mono_size * 2.2, self.mono_size * 1.1);
+        let floor = self.plot.y + self.plot.h;
+        let below = uy + 13.0 + h <= floor - 2.0;
+        let cy = if below { uy + 13.0 } else { uy - 13.0 - h };
+        let cx = (ux - w / 2.0).clamp(self.plot.x + 2.0, self.plot.x + self.plot.w - w - 2.0);
+        [
+            Rect::centered(ux, uy, 24.0, 24.0),
+            Rect { x: cx, y: cy, w, h },
+        ]
+    }
+
+    /// Label layout for every framework. `measure` gives the width of a line.
+    pub fn place_labels(
+        &self,
+        data: &QuizData,
+        user: (f64, f64),
+        measure: impl Fn(&str) -> f64,
+    ) -> Vec<(Vec<String>, labels::Placement)> {
+        let wrappings: Vec<_> = data
+            .frameworks
+            .iter()
+            .map(|fw| labels::wrappings(&fw.name))
+            .collect();
+        let items: Vec<Item> = data
+            .frameworks
+            .iter()
+            .zip(&wrappings)
+            .map(|(fw, wraps)| Item {
+                at: self.px(fw.x, fw.y),
+                sizes: wraps
+                    .iter()
+                    .map(|lines| {
+                        let w = lines.iter().map(|l| measure(l)).fold(0.0, f64::max);
+                        (w, lines.len() as f64 * self.line_height())
+                    })
+                    .collect(),
+            })
+            .collect();
+        labels::place(
+            &items,
+            &self.you(user.0, user.1),
+            self.plot,
+            self.px(0.0, 0.0),
+        )
+        .into_iter()
+        .zip(wrappings)
+        .map(|(p, mut wraps)| (wraps.swap_remove(p.wrap), p))
+        .collect()
+    }
+}
+
+/// Draws to a canvas on the page at its displayed size. Does nothing while the
+/// canvas is hidden. Without results, draws the empty chart.
+pub fn draw(
+    canvas: &HtmlCanvasElement,
+    data: &QuizData,
+    results: Option<&Results>,
+) -> Result<(), JsValue> {
+    let (w, h) = (canvas.client_width(), canvas.client_height());
+    if w == 0 || h == 0 {
+        return Ok(());
+    }
+    let ratio = leptos::prelude::window().device_pixel_ratio().max(1.0);
+    render(canvas, f64::from(w), f64::from(h), ratio, data, results)
+}
+
+/// The chart as a PNG data URL, independent of screen size.
+pub fn export(data: &QuizData, results: &Results) -> Result<String, JsValue> {
+    let canvas: HtmlCanvasElement = leptos::prelude::document()
+        .create_element("canvas")?
+        .dyn_into()?;
+    render(&canvas, 900.0, 900.0, 2.0, data, Some(results))?;
+    canvas.to_data_url_with_type("image/png")
+}
+
+struct Palette {
+    bg: String,
+    fg: String,
+    muted: String,
+    accent: String,
+    /// Top-left, top-right, bottom-left, bottom-right.
+    tints: [String; 4],
+}
+
+impl Palette {
+    fn from_css() -> Result<Self, JsValue> {
+        let root = leptos::prelude::document()
+            .document_element()
+            .ok_or("no document element")?;
+        let style = leptos::prelude::window()
+            .get_computed_style(&root)?
+            .ok_or("no computed style")?;
+        let get = |name| -> Result<String, JsValue> {
+            Ok(style.get_property_value(name)?.trim().to_owned())
+        };
+        Ok(Self {
+            bg: get("--bg")?,
+            fg: get("--fg")?,
+            muted: get("--muted")?,
+            accent: get("--accent")?,
+            tints: [
+                get("--tint-high-high")?,
+                get("--tint-low-high")?,
+                get("--tint-high-low")?,
+                get("--tint-low-low")?,
+            ],
+        })
+    }
+}
+
+fn render(
+    canvas: &HtmlCanvasElement,
+    w: f64,
+    h: f64,
+    ratio: f64,
+    data: &QuizData,
+    results: Option<&Results>,
+) -> Result<(), JsValue> {
+    canvas.set_width((w * ratio).round() as u32);
+    canvas.set_height((h * ratio).round() as u32);
     let Some(ctx) = canvas.get_context("2d")? else {
         return Ok(());
     };
     let ctx: CanvasRenderingContext2d = ctx.dyn_into()?;
-    let w = f64::from(canvas.width());
-    let h = f64::from(canvas.height());
-    let pad = 74.0;
-    let plot_w = w - pad * 2.0;
-    let plot_h = h - pad * 2.0;
+    ctx.scale(ratio, ratio)?;
 
-    let to_px_x = |val: f64| pad + ((val + 10.0) / 20.0) * plot_w;
-    let to_px_y = |val: f64| pad + ((10.0 - val) / 20.0) * plot_h;
-
-    // Background
-    ctx.set_fill_style_str("#0b1120");
+    let plate = Plate::new(w, h);
+    let colors = Palette::from_css()?;
+    ctx.set_fill_style_str(&colors.bg);
     ctx.fill_rect(0.0, 0.0, w, h);
 
-    // Quadrant tints
-    let mid_x = to_px_x(0.0);
-    let mid_y = to_px_y(0.0);
-    for (color, x, y) in [
-        ("rgba(244, 63, 94, 0.08)", pad, pad),     // Top-Left
-        ("rgba(56, 189, 248, 0.08)", mid_x, pad),  // Top-Right
-        ("rgba(168, 85, 247, 0.08)", pad, mid_y),  // Bottom-Left
-        ("rgba(34, 197, 94, 0.08)", mid_x, mid_y), // Bottom-Right
-    ] {
-        ctx.set_fill_style_str(color);
-        ctx.fill_rect(x, y, plot_w / 2.0, plot_h / 2.0);
+    draw_grid(&ctx, &plate, &colors);
+    draw_neatline(&ctx, &plate, &colors);
+    draw_axis_text(&ctx, &plate, &colors)?;
+    match results {
+        Some(results) => draw_results(&ctx, &plate, &colors, data, results),
+        None => data.frameworks.iter().try_for_each(|fw| {
+            let (x, y) = plate.px(fw.x, fw.y);
+            ctx.set_fill_style_str(&colors.fg);
+            dot(&ctx, x, y, 2.5)
+        }),
     }
+}
 
-    // Grid lines
-    ctx.set_stroke_style_str("rgba(148, 163, 184, 0.14)");
-    ctx.set_line_width(1.0);
-    for v in (-10..=10).step_by(2).map(f64::from) {
-        ctx.begin_path();
-        ctx.move_to(to_px_x(v), pad);
-        ctx.line_to(to_px_x(v), pad + plot_h);
-        ctx.stroke();
+/// Snaps to the middle of a pixel so 1px lines stay crisp.
+fn crisp(v: f64) -> f64 {
+    v.floor() + 0.5
+}
 
-        ctx.begin_path();
-        ctx.move_to(pad, to_px_y(v));
-        ctx.line_to(pad + plot_w, to_px_y(v));
-        ctx.stroke();
-    }
-
-    // Center axes
-    ctx.set_stroke_style_str("rgba(241, 245, 249, 0.45)");
-    ctx.set_line_width(2.0);
+fn line(ctx: &CanvasRenderingContext2d, from: (f64, f64), to: (f64, f64)) {
     ctx.begin_path();
-    ctx.move_to(mid_x, pad);
-    ctx.line_to(mid_x, pad + plot_h);
-    ctx.move_to(pad, mid_y);
-    ctx.line_to(pad + plot_w, mid_y);
+    ctx.move_to(from.0, from.1);
+    ctx.line_to(to.0, to.1);
     ctx.stroke();
+}
 
-    // Outer border
-    ctx.set_stroke_style_str("rgba(148, 163, 184, 0.35)");
-    ctx.stroke_rect(pad, pad, plot_w, plot_h);
+fn dot(ctx: &CanvasRenderingContext2d, x: f64, y: f64, r: f64) -> Result<(), JsValue> {
+    ctx.begin_path();
+    ctx.arc(x, y, r, 0.0, PI * 2.0)?;
+    ctx.fill();
+    Ok(())
+}
 
-    // Axis titles
-    ctx.set_fill_style_str("#e2e8f0");
-    ctx.set_font("bold 18px -apple-system, BlinkMacSystemFont, sans-serif");
+fn draw_grid(ctx: &CanvasRenderingContext2d, plate: &Plate, colors: &Palette) {
+    let Rect { x, y, w, h } = plate.plot;
+    let (mid_x, mid_y) = plate.px(0.0, 0.0);
+    for (tint, tx, ty) in [
+        (&colors.tints[0], x, y),
+        (&colors.tints[1], mid_x, y),
+        (&colors.tints[2], x, mid_y),
+        (&colors.tints[3], mid_x, mid_y),
+    ] {
+        ctx.set_fill_style_str(tint);
+        ctx.fill_rect(tx, ty, w / 2.0, h / 2.0);
+    }
+
+    ctx.set_stroke_style_str(&colors.fg);
+    ctx.set_line_width(1.0);
+    for v in (-8..=8).step_by(2) {
+        ctx.set_global_alpha(if v == 0 { 0.75 } else { 0.11 });
+        let (gx, gy) = plate.px(f64::from(v), f64::from(v));
+        line(ctx, (crisp(gx), y), (crisp(gx), y + h));
+        line(ctx, (x, crisp(gy)), (x + w, crisp(gy)));
+    }
+    ctx.set_global_alpha(1.0);
+}
+
+/// The graduated border: alternating bars, each two units long.
+fn draw_neatline(ctx: &CanvasRenderingContext2d, plate: &Plate, colors: &Palette) {
+    let Rect { x, y, w, h } = plate.plot;
+    let t = plate.neatline;
+    ctx.set_fill_style_str(&colors.fg);
+    for i in (0..10).step_by(2).map(f64::from) {
+        let (bw, bh) = (w / 10.0, h / 10.0);
+        ctx.fill_rect(x + i * bw, y - t, bw, t);
+        ctx.fill_rect(x + (i + 1.0) * bw, y + h, bw, t);
+        ctx.fill_rect(x - t, y + i * bh, t, bh);
+        ctx.fill_rect(x + w, y + (i + 1.0) * bh, t, bh);
+    }
+    ctx.set_stroke_style_str(&colors.fg);
+    ctx.set_line_width(1.0);
+    for o in [0.0, t] {
+        let (x0, y0) = (crisp(x - o), crisp(y - o));
+        let (x1, y1) = (crisp(x + w + o), crisp(y + h + o));
+        ctx.stroke_rect(x0, y0, x1 - x0, y1 - y0);
+    }
+}
+
+fn draw_axis_text(
+    ctx: &CanvasRenderingContext2d,
+    plate: &Plate,
+    colors: &Palette,
+) -> Result<(), JsValue> {
+    let Rect { x, y, w, h } = plate.plot;
+    let size = plate.mono_size;
+    let edge = plate.neatline + 5.0;
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+
+    ctx.set_fill_style_str(&colors.muted);
+    ctx.set_font(&format!("400 {size}px {MONO}"));
+    ctx.set_text_baseline("middle");
+    for v in [-10, -5, 0, 5, 10] {
+        let (tx, ty) = plate.px(f64::from(v), f64::from(v));
+        ctx.set_text_align("center");
+        ctx.fill_text(&v.to_string(), tx, y + h + edge + size / 2.0)?;
+        ctx.set_text_align("right");
+        ctx.fill_text(&v.to_string(), x - edge, ty)?;
+    }
+
+    ctx.set_fill_style_str(&colors.fg);
+    ctx.set_font(&format!("500 {size}px {MONO}"));
     ctx.set_text_align("center");
-    ctx.fill_text("HIGH DETERMINACY (Crisp Answers)", w / 2.0, 38.0)?;
-    ctx.fill_text("LOW DETERMINACY (High Ambiguity)", w / 2.0, h - 24.0)?;
+    let below = y + h + edge + size * 2.3;
+    ctx.fill_text(
+        "HIGH DETERMINACY (Crisp Answers)",
+        cx,
+        y - edge - size * 0.5,
+    )?;
+    ctx.fill_text("LOW DETERMINACY (High Ambiguity)", cx, below)?;
+    for (text, tx, angle) in [
+        ("HIGH AXIOMS (Heavy Presuppositions)", size * 0.7, -PI / 2.0),
+        (
+            "LOW AXIOMS (Lean Foundation)",
+            x + w + edge + size * 0.5,
+            PI / 2.0,
+        ),
+    ] {
+        ctx.save();
+        ctx.translate(tx, cy)?;
+        ctx.rotate(angle)?;
+        ctx.fill_text(text, 0.0, 0.0)?;
+        ctx.restore();
+    }
+    Ok(())
+}
 
-    ctx.save();
-    ctx.translate(32.0, h / 2.0)?;
-    ctx.rotate(-PI / 2.0)?;
-    ctx.fill_text("HIGH AXIOMS (Heavy Presuppositions)", 0.0, 0.0)?;
-    ctx.restore();
+fn draw_results(
+    ctx: &CanvasRenderingContext2d,
+    plate: &Plate,
+    colors: &Palette,
+    data: &QuizData,
+    results: &Results,
+) -> Result<(), JsValue> {
+    let Rect { x, y, w, h } = plate.plot;
+    let closest = &results.closest().framework.name;
+    let size = plate.label_size;
+    let regular = format!("400 {size}px {SERIF}");
+    let bold = format!("600 {size}px {SERIF}");
 
-    ctx.save();
-    ctx.translate(w - 26.0, h / 2.0)?;
-    ctx.rotate(PI / 2.0)?;
-    ctx.fill_text("LOW AXIOMS (Lean Foundation)", 0.0, 0.0)?;
-    ctx.restore();
+    // Measured in the heavier weight, so the closest match fits too.
+    ctx.set_font(&bold);
+    let measure = |text: &str| ctx.measure_text(text).map_or(0.0, |m| m.width());
+    let placed = plate.place_labels(data, (results.x, results.y), measure);
 
-    // Plot frameworks
-    ctx.set_font("12px -apple-system, BlinkMacSystemFont, sans-serif");
-    for fw in &data.frameworks {
-        let px = to_px_x(fw.x);
-        let py = to_px_y(fw.y);
+    ctx.set_line_width(1.0);
+    for (fw, (lines, p)) in data.frameworks.iter().zip(&placed) {
+        let (px, py) = plate.px(fw.x, fw.y);
+        let is_closest = fw.name == *closest;
 
-        ctx.set_fill_style_str("#94a3b8");
-        ctx.begin_path();
-        ctx.arc(px, py, 5.0, 0.0, PI * 2.0)?;
-        ctx.fill();
-
-        ctx.set_fill_style_str("rgba(226, 232, 240, 0.82)");
-        let (align, offset_x) = if fw.x > 6.5 {
-            ("right", -8.0)
-        } else if fw.x < -6.5 {
-            ("left", 8.0)
+        if p.leader {
+            ctx.set_stroke_style_str(&colors.muted);
+            line(ctx, (px, py), p.rect.nearest((px, py)));
+        }
+        ctx.set_fill_style_str(if is_closest {
+            &colors.accent
         } else {
-            ("center", 0.0)
+            &colors.fg
+        });
+        dot(ctx, px, py, if is_closest { 4.5 } else { 3.0 })?;
+
+        // Lean the text toward its point.
+        let (align, tx) = if p.rect.x >= px {
+            ("left", p.rect.x)
+        } else if p.rect.x + p.rect.w <= px {
+            ("right", p.rect.x + p.rect.w)
+        } else {
+            ("center", p.rect.x + p.rect.w / 2.0)
         };
         ctx.set_text_align(align);
-        ctx.fill_text(&fw.name, px + offset_x, py - 9.0)?;
+        ctx.set_font(if is_closest { &bold } else { &regular });
+        ctx.set_fill_style_str(&colors.fg);
+        for (i, text) in lines.iter().enumerate() {
+            let ty = p.rect.y + (i as f64 + 0.5) * plate.line_height();
+            ctx.fill_text(text, tx, ty)?;
+        }
     }
 
-    // Plot user marker
-    let ux = to_px_x(results.x);
-    let uy = to_px_y(results.y);
-
-    ctx.set_fill_style_str("rgba(56, 189, 248, 0.25)");
-    ctx.begin_path();
-    ctx.arc(ux, uy, 22.0, 0.0, PI * 2.0)?;
-    ctx.fill();
-
-    ctx.set_fill_style_str("#38bdf8");
-    ctx.set_stroke_style_str("#ffffff");
-    ctx.set_line_width(3.0);
+    // The reader: a position fix, with pointers on the neatline.
+    let (ux, uy) = plate.px(results.x, results.y);
+    ctx.set_fill_style_str(&colors.accent);
+    ctx.set_stroke_style_str(&colors.accent);
+    ctx.set_line_width(2.0);
     ctx.begin_path();
     ctx.arc(ux, uy, 9.0, 0.0, PI * 2.0)?;
-    ctx.fill();
     ctx.stroke();
-
-    ctx.set_fill_style_str("#ffffff");
-    ctx.set_font("bold 14px -apple-system, BlinkMacSystemFont, sans-serif");
+    dot(ctx, ux, uy, 3.0)?;
+    let t = plate.neatline;
+    for (a, b, c) in [
+        (
+            (ux, y + h),
+            (ux - t, y + h + t * 1.6),
+            (ux + t, y + h + t * 1.6),
+        ),
+        ((x, uy), (x - t * 1.6, uy - t), (x - t * 1.6, uy + t)),
+    ] {
+        ctx.begin_path();
+        ctx.move_to(a.0, a.1);
+        ctx.line_to(b.0, b.1);
+        ctx.line_to(c.0, c.1);
+        ctx.close_path();
+        ctx.fill();
+    }
+    let caption = plate.you(results.x, results.y)[1];
+    ctx.set_font(&format!("500 {}px {MONO}", plate.mono_size));
     ctx.set_text_align("center");
-    ctx.fill_text("YOU", ux, uy + 26.0)?;
+    ctx.fill_text(
+        "YOU",
+        caption.x + caption.w / 2.0,
+        caption.y + caption.h / 2.0,
+    )?;
 
     // Subtle footer watermark for exported PNG
-    ctx.set_fill_style_str("rgba(148, 163, 184, 0.65)");
-    ctx.set_font("12px -apple-system, BlinkMacSystemFont, sans-serif");
+    ctx.set_fill_style_str(&colors.muted);
+    ctx.set_font(&format!("400 {}px {MONO}", plate.mono_size));
     ctx.set_text_align("right");
     let watermark = format!(
-        "Closest: {} ({}, {})",
-        results.closest().framework.name,
+        "Closest: {closest} ({}, {})",
         to_fixed(results.x, 1),
         to_fixed(results.y, 1)
     );
-    ctx.fill_text(&watermark, w - pad, h - 52.0)
+    ctx.fill_text_with_max_width(&watermark, x + w, plate.h - plate.mono_size * 0.8, w)
 }
